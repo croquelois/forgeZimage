@@ -1,0 +1,103 @@
+diff --git a/backend/loader.py b/backend/loader.py
+index a090ada..98b68d9 100644
+--- a/backend/loader.py
++++ b/backend/loader.py
+@@ -5,6 +5,7 @@ import importlib
+ 
+ import backend.args
+ import huggingface_guess
++import backend.patch_huggingface_guess
+ 
+ from diffusers import DiffusionPipeline
+ from transformers import modeling_utils
+@@ -23,9 +24,10 @@ from backend.diffusion_engine.sdxl import StableDiffusionXL, StableDiffusionXLRe
+ from backend.diffusion_engine.sd35 import StableDiffusion3
+ from backend.diffusion_engine.flux import Flux
+ from backend.diffusion_engine.chroma import Chroma
++from backend.diffusion_engine.zimage import ZImage
+ 
+ 
+-possible_models = [StableDiffusion, StableDiffusion2, StableDiffusionXLRefiner, StableDiffusionXL, StableDiffusion3, Chroma, Flux]
++possible_models = [StableDiffusion, StableDiffusion2, StableDiffusionXLRefiner, StableDiffusionXL, StableDiffusion3, Chroma, Flux, ZImage]
+ 
+ 
+ logging.getLogger("diffusers").setLevel(logging.ERROR)
+@@ -78,10 +80,16 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
+             ], log_name=cls_name)
+ 
+             return model
+-        if cls_name == 'T5EncoderModel':
+-            assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have T5 state dict!'
+-
+-            from backend.nn.t5 import IntegratedT5
++        if cls_name == 'T5EncoderModel' or cls_name == "Qwen3Model":
++            if cls_name == "Qwen3Model":
++                from backend.nn.llama import Qwen3_4B
++                cls = Qwen3_4B
++                user_cls_name = "Qwen"
++            else:
++                from backend.nn.t5 import IntegratedT5
++                cls = IntegratedT5
++                user_cls_name = "T5"
++            assert isinstance(state_dict, dict) and len(state_dict) > 16, f'You do not have {user_cls_name} state dict!'
+             config = read_arbitrary_config(config_path)
+ 
+             storage_dtype = memory_management.text_encoder_dtype()
+@@ -100,16 +108,16 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
+             if storage_dtype in ['nf4', 'fp4', 'gguf']:
+                 with modeling_utils.no_init_weights():
+                     with using_forge_operations(device=memory_management.cpu, dtype=memory_management.text_encoder_dtype(), manual_cast_enabled=False, bnb_dtype=storage_dtype):
+-                        model = IntegratedT5(config)
++                        model = cls(config)
+             else:
+                 with modeling_utils.no_init_weights():
+                     with using_forge_operations(device=memory_management.cpu, dtype=storage_dtype, manual_cast_enabled=True):
+-                        model = IntegratedT5(config)
++                        model = cls(config)
+ 
+             load_state_dict(model, state_dict, log_name=cls_name, ignore_errors=['transformer.encoder.embed_tokens.weight', 'logit_scale'])
+ 
+             return model
+-        if cls_name in ['UNet2DConditionModel', 'FluxTransformer2DModel', 'SD3Transformer2DModel', 'ChromaTransformer2DModel']:
++        if cls_name in ['UNet2DConditionModel', 'FluxTransformer2DModel', 'SD3Transformer2DModel', 'ChromaTransformer2DModel','ZImageTransformer2DModel']:
+             assert isinstance(state_dict, dict) and len(state_dict) > 16, 'You do not have model state dict!'
+ 
+             model_loader = None
+@@ -121,6 +129,9 @@ def load_huggingface_component(guess, component_name, lib_name, cls_name, repo_p
+             elif cls_name == 'ChromaTransformer2DModel':
+                 from backend.nn.chroma import IntegratedChromaTransformer2DModel
+                 model_loader = lambda c: IntegratedChromaTransformer2DModel(**c)
++            elif cls_name == 'ZImageTransformer2DModel':
++                from backend.nn.lumina import NextDiT
++                model_loader = lambda c: NextDiT(**c)
+             elif cls_name == 'SD3Transformer2DModel':
+                 from backend.nn.mmditx import MMDiTX
+                 model_loader = lambda c: MMDiTX(**c)
+@@ -435,6 +446,10 @@ def replace_state_dict(sd, asd, guess):
+             del sd[k]
+         for k, v in asd.items():
+             sd[f"{text_encoder_key_prefix}t5xxl.transformer.{k}"] = v
++    elif "model.layers.0.post_attention_layernorm.weight" in asd:
++        assert "model.layers.0.self_attn.q_norm.weight" in asd
++        for k, v in asd.items():
++            sd[f"{text_encoder_key_prefix}qwen3_4b.transformer.{k}"] = v
+ 
+     return sd
+ 
+diff --git a/backend/modules/k_prediction.py b/backend/modules/k_prediction.py
+index 573e56d..ada2f21 100644
+--- a/backend/modules/k_prediction.py
++++ b/backend/modules/k_prediction.py
+@@ -228,6 +228,12 @@ class PredictionFlow(AbstractPrediction):
+         ts = self.sigma((torch.arange(1, timesteps + 1, 1) / timesteps) * multiplier)
+         self.register_buffer('sigmas', ts)
+ 
++    def set_parameters(self, *, shift=None, multiplier=None, timesteps=1000):
++        self.shift = shift or self.shift
++        self.multiplier = multiplier or self.multiplier
++        ts = self.sigma((torch.arange(1, timesteps + 1, 1) / timesteps) * self.multiplier)
++        self.register_buffer("sigmas", ts)
++
+     @property
+     def sigma_min(self):
+         return self.sigmas[0]
