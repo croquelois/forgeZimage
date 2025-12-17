@@ -29,19 +29,19 @@ class Qwen3_4BConfig:
     rope_scale = None
     final_norm: bool = True
 
-class RMSNorm(nn.Module):
+class RMSNorm(torch.nn.Module):
     def __init__(self, dim: int, eps: float = 1e-5, add=False):
         super().__init__()
         self.eps = eps
         self.weight = nn.Parameter(torch.empty(dim))
         self.add = add
 
-    def forward(self, x: torch.Tensor):
+    def forward(self, x):
+        x = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps)
         w = self.weight
         if self.add:
             w = w + 1.0
-
-        return nn.functional.rms_norm(x, w.shape, weight=cast_to_device(w, device=x.device, dtype=x.dtype), eps=self.eps)
+        return x * w.to(device=x.device, dtype=x.dtype)
 
 def rotate_half(x):
     """Rotates half the hidden dims of the input."""

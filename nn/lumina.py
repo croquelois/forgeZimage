@@ -17,6 +17,7 @@ else:
 
 from backend.args import dynamic_args
 from backend.nn.flux import EmbedND
+from backend.nn.mmditx import RMSNorm
 
 def pad_to_patch_size(img, patch_size=(2, 2), padding_mode="circular"):
     """https://github.com/comfyanonymous/ComfyUI/blob/v0.3.64/comfy/ldm/common_dit.py#L5"""
@@ -77,8 +78,8 @@ class JointAttention(nn.Module):
         self.out = nn.Linear(n_heads * self.head_dim, dim, bias=out_bias)
 
         if qk_norm:
-            self.q_norm = nn.RMSNorm(self.head_dim, elementwise_affine=True)
-            self.k_norm = nn.RMSNorm(self.head_dim, elementwise_affine=True)
+            self.q_norm = RMSNorm(self.head_dim, elementwise_affine=True)
+            self.k_norm = RMSNorm(self.head_dim, elementwise_affine=True)
         else:
             self.q_norm = self.k_norm = nn.Identity()
 
@@ -150,11 +151,11 @@ class JointTransformerBlock(nn.Module):
             ffn_dim_multiplier=ffn_dim_multiplier,
         )
         self.layer_id = layer_id
-        self.attention_norm1 = nn.RMSNorm(dim, eps=norm_eps, elementwise_affine=True)
-        self.ffn_norm1 = nn.RMSNorm(dim, eps=norm_eps, elementwise_affine=True)
+        self.attention_norm1 = RMSNorm(dim, eps=norm_eps, elementwise_affine=True)
+        self.ffn_norm1 = RMSNorm(dim, eps=norm_eps, elementwise_affine=True)
 
-        self.attention_norm2 = nn.RMSNorm(dim, eps=norm_eps, elementwise_affine=True)
-        self.ffn_norm2 = nn.RMSNorm(dim, eps=norm_eps, elementwise_affine=True)
+        self.attention_norm2 = RMSNorm(dim, eps=norm_eps, elementwise_affine=True)
+        self.ffn_norm2 = RMSNorm(dim, eps=norm_eps, elementwise_affine=True)
 
         self.modulation = modulation
         if modulation:
@@ -295,7 +296,7 @@ class NextDiT(nn.Module):
 
         self.t_embedder = TimestepEmbedder(min(dim, 1024), output_size=256 if z_image_modulation else None)
         self.cap_embedder = nn.Sequential(
-            nn.RMSNorm(cap_feat_dim, eps=norm_eps, elementwise_affine=True),
+            RMSNorm(cap_feat_dim, eps=norm_eps, elementwise_affine=True),
             nn.Linear(cap_feat_dim, dim, bias=True),
         )
 
@@ -316,7 +317,7 @@ class NextDiT(nn.Module):
                 for layer_id in range(n_layers)
             ]
         )
-        self.norm_final = nn.RMSNorm(dim, eps=norm_eps, elementwise_affine=True)
+        self.norm_final = RMSNorm(dim, eps=norm_eps, elementwise_affine=True)
         self.final_layer = FinalLayer(dim, patch_size, self.out_channels, z_image_modulation=z_image_modulation)
 
         if self.pad_tokens_multiple is not None:
